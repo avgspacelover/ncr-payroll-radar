@@ -1,10 +1,20 @@
 import unittest
+from datetime import date
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
-from radar import score, render, canonical_url, rss_jobs
+from radar import score, render, canonical_url, rss_jobs, posting_date, in_lookback
 
 
 class RadarTests(unittest.TestCase):
+    def test_lookback(self):
+        today = date(2026, 12, 25)
+        self.assertTrue(in_lookback({"posted_at": "Posted 12 Days Ago"}, 14, today))
+        self.assertFalse(in_lookback({"posted_at": "Posted 30+ Days Ago"}, 14, today))
+        self.assertFalse(in_lookback({"posted_at": "2026-12-10"}, 14, today))
+        self.assertTrue(in_lookback({"posted_at": "2026-12-11"}, 14, today))
+        self.assertIsNone(posting_date("unknown", today))
+        self.assertTrue(in_lookback({}, 14, today))
+
     def test_requires_ncr_and_payroll(self):
         self.assertEqual(score({"title": "Payroll Manager", "location": "Mumbai"}), 0)
         self.assertEqual(score({"title": "QA Engineer - Payroll", "location": "Noida"}), 0)

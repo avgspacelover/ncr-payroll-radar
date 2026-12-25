@@ -1,6 +1,6 @@
 # NCR Payroll Radar
 
-Daily email digest for a payroll accounting manager with Australian payroll, Ramco and in-house GCC experience. The default schedule is 8:00 AM India time.
+Daily email digest for a payroll accounting professional with Australian payroll, Ramco and in-house GCC experience. The default schedule is 9:00 AM India time.
 
 ## What it does
 
@@ -11,8 +11,9 @@ Daily email digest for a payroll accounting manager with Australian payroll, Ram
 - Includes indexed HiringCafe job pages through Brave Search. This is partial coverage and requires the Brave key. HiringCafe's [official connector documentation](https://hiringcafe.com/documentation/hiringcafe-chatgpt-app) describes conversational use and does not support heavy automated use. The workflow does not automate that connector.
 - Includes payroll individual contributors and leaders based in NCR, including onsite and hybrid, or remote roles explicitly open to India or worldwide. Noida, Gurgaon/Gurugram and Delhi/New Delhi each have dedicated search queries, including HiringCafe searches. Generic remote listings and clearly restricted regions are excluded. Worldwide eligibility should still be confirmed with the employer.
 - Scores Australian payroll, Ramco, accounting, APAC and GCC experience, with a small bonus for leadership titles.
-- Emails up to 30 unseen openings with links and public contacts. Search results and contact roles can be stale. Without a search API key, coverage comes from the configured employer boards and public feeds. The starter contact list is manually curated and should be checked periodically.
-- Keeps delivered URLs in an Actions cache. Cache eviction can cause repeats. Search coverage depends on indexed pages and configured boards.
+- Emails up to 30 openings from a rolling 14-day posting window. Roles not yet shared are prioritized, and previously shared roles can appear again with a label. Listings without a usable posting date are marked and included by default. Set `include_undated` to `false` for a strict date filter or adjust `lookback_days` to change the window.
+- Search results and contact roles can be stale. Without a search API key, coverage comes from the configured employer boards and public feeds. The starter contact list is manually curated and should be checked periodically.
+- Keeps delivered URLs in an Actions cache to label previously shared roles. Cache eviction can reset this history.
 
 ## GitHub setup
 

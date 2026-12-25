@@ -10,8 +10,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from email.message import EmailMessage
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -31,6 +32,44 @@ SOURCE_LINKS = {
     "We Work Remotely": "https://weworkremotely.com",
     "Startup Jobs": "https://startup.jobs",
 }
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def posting_date(value, today=None):
+    """Parse a source's publication date or Workday's relative posting label."""
+    today = today or datetime.now(IST).date()
+    if not value:
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            return datetime.fromtimestamp(value / 1000 if value > 10**11 else value, IST).date()
+        except (ValueError, OverflowError, OSError):
+            return None
+    text = str(value).strip()
+    if re.search(r"\btoday\b", text, re.I):
+        return today
+    if re.search(r"\byesterday\b", text, re.I):
+        return today - timedelta(days=1)
+    relative = re.search(r"(\d+)\+?\s+(days?|weeks?|months?)\s+ago", text, re.I)
+    if relative:
+        unit = relative.group(2).lower()
+        factor = 7 if unit.startswith("week") else 30 if unit.startswith("month") else 1
+        return today - timedelta(days=int(relative.group(1)) * factor)
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        pass
+    try:
+        parsed = parsedate_to_datetime(text)
+        return parsed.astimezone(IST).date() if parsed.tzinfo else parsed.date()
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def in_lookback(job, days=14, today=None):
+    today = today or datetime.now(IST).date()
+    posted = posting_date(job.get("posted_at"), today)
+    return posted is None or today - timedelta(days=days) <= posted <= today
 
 
 def plain(value):
@@ -60,13 +99,14 @@ def board_jobs(board):
         data = fetch(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true")
         for j in data["jobs"]:
             yield dict(title=j["title"], location=j.get("location", {}).get("name", ""),
-                       url=j["absolute_url"], description=plain(j.get("content")), company=board["company"])
+                       url=j["absolute_url"], description=plain(j.get("content")), company=board["company"],
+                       posted_at=j.get("first_published") or j.get("created_at"))
     elif provider == "lever":
         data = fetch(f"https://api.lever.co/v0/postings/{token}?mode=json")
         for j in data:
             yield dict(title=j["text"], location=j.get("categories", {}).get("location", ""),
                        url=j["hostedUrl"], description=plain(j.get("descriptionPlain") or j.get("description")),
-                       company=board["company"])
+                       company=board["company"], posted_at=j.get("createdAt"))
     else:
         raise ValueError("Unknown board provider")
 
@@ -99,7 +139,7 @@ def workday_jobs(board):
                 continue
             yield dict(title=posting["title"], location=posting.get("locationsText", ""),
                        url=f"https://{host}/en-US/{site}{path}",
-                       description="", company=board["company"])
+                       description="", company=board["company"], posted_at=posting.get("postedOn"))
         if offset + len(postings) >= data.get("total", 0):
             break
 
@@ -109,7 +149,7 @@ def remotive_jobs():
     for j in data.get("jobs", []):
         yield dict(title=j["title"], location="Remote · " + j.get("candidate_required_location", ""),
                    url=j["url"], description=plain(j.get("description")),
-                   company=j["company_name"], source="Remotive")
+                   company=j["company_name"], source="Remotive", posted_at=j.get("publication_date"))
 
 
 def rss_items(url):
@@ -148,7 +188,7 @@ def rss_jobs(feed):
                 region = match.group(1) if match else ""
             location = "Remote " + region if region else ""
         yield dict(title=title, description=description, url=url, location=location,
-                   company=company, source=feed["source"])
+                   company=company, source=feed["source"], posted_at=value("pubDate"))
 
 
 def search(query, offset=0):
@@ -227,7 +267,11 @@ def collect(config):
     unique = {}
     for job in jobs:
         job["score"] = score(job)
-        if job["score"] and job.get("url", "").startswith("https://"):
+        dated = posting_date(job.get("posted_at")) is not None
+        if not dated and not config.get("include_undated", True):
+            continue
+        if (job["score"] and in_lookback(job, config.get("lookback_days", 14))
+                and job.get("url", "").startswith("https://")):
             unique.setdefault(canonical_url(job["url"]), job)
     return sorted(unique.values(), key=lambda j: -j["score"]), errors
 
@@ -256,27 +300,37 @@ def contacts_for(config, jobs):
     return list(unique.values())[:8], errors
 
 
-def render(jobs, contacts, errors, new_count):
+def render(jobs, contacts, errors, new_count, lookback_days=14):
     esc = lambda s: html.escape(str(s), quote=True)
     date = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y")
     parts = [f"<h1>NCR Payroll Radar · {date}</h1>",
-             f"<p>{new_count} unseen matching openings found.</p>"
+             f"<p>{len(jobs)} openings shown, {new_count} new to this digest. "
+             f"Rolling {lookback_days}-day window; undated listings are marked.</p>"
              "<p>Confirm location eligibility and vacancy status on the employer page.</p><h2>Openings</h2>"]
-    lines = [f"NCR Payroll Radar · {date}", f"{new_count} unseen matching openings found.",
+    lines = [f"NCR Payroll Radar · {date}",
+             f"{len(jobs)} openings shown, {new_count} new to this digest. "
+             f"Rolling {lookback_days}-day window; undated listings are marked.",
              "Confirm location eligibility and vacancy status on the employer page.", "OPENINGS"]
     if not os.getenv("BRAVE_SEARCH_API_KEY"):
         parts.append("<p>Web search is not configured. Coverage is limited to direct feeds and employer boards.</p>")
         lines.append("Web search is not configured. Coverage is limited to direct feeds and employer boards.")
     if not jobs:
-        parts.append("<p>No new matching openings today.</p>")
-        lines.append("No new matching openings today.")
+        parts.append("<p>No matching openings found in the current window.</p>")
+        lines.append("No matching openings found in the current window.")
     for j in jobs:
         source = " · " + j["source"] if j.get("source") else ""
+        posted = posting_date(j.get("posted_at"))
+        date_label = "Posted date unavailable" if posted is None else "Posted " + posted.strftime("%d %b %Y")
+        if posted and re.search(r"today|yesterday|(?:days?|weeks?|months?)\s+ago", str(j.get("posted_at")), re.I):
+            date_label = "Posted ~" + posted.strftime("%d %b %Y")
+        if j.get("previously_shared"):
+            date_label += " · Previously shared"
         source_link = (f' <a href="{esc(SOURCE_LINKS[j["source"]])}">Source</a>'
                        if j.get("source") in SOURCE_LINKS else "")
         parts.append(f'<p><b><a href="{esc(j["url"])}">{esc(j["title"])}</a></b><br>'
-                     f'{esc(j["company"])} · {esc(j["location"])}{esc(source)}{source_link} · Match {j["score"]}/100</p>')
-        lines.append(f'{j["title"]} | {j["company"]} | {j["location"]}{source} | {j["score"]}/100\n{j["url"]}')
+                     f'{esc(j["company"])} · {esc(j["location"])}{esc(source)}{source_link} · Match {j["score"]}/100'
+                     f'<br>{esc(date_label)}</p>')
+        lines.append(f'{j["title"]} | {j["company"]} | {j["location"]}{source} | {j["score"]}/100\n{date_label}\n{j["url"]}')
     parts.append("<h2>People to reach out to</h2><p>Public profiles. Check current relevance before contacting.</p>")
     lines.append("PEOPLE TO REACH OUT TO (verify relevance)")
     for c in contacts:
@@ -325,7 +379,10 @@ def main():
     state_file = ROOT / "state.json"
     seen = {canonical_url(u) for u in json.loads(state_file.read_text(encoding="utf-8"))} if state_file.exists() else set()
     jobs, errors = collect(config)
-    fresh = [j for j in jobs if canonical_url(j["url"]) not in seen]
+    for job in jobs:
+        job["previously_shared"] = canonical_url(job["url"]) in seen
+    # Keep the rolling window useful even when no new roles arrive overnight.
+    fresh = sorted(jobs, key=lambda j: (j["previously_shared"], posting_date(j.get("posted_at")) is None, -j["score"]))
     selected, overflow, company_counts = [], [], {}
     for job in fresh:
         company = job["company"].lower()
@@ -336,7 +393,8 @@ def main():
         company_counts[company] = company_counts.get(company, 0) + 1
     selected = (selected + overflow)[:config.get("max_jobs", 10)]
     contacts, contact_errors = contacts_for(config, selected)
-    body, text = render(selected, contacts, errors + contact_errors, len(fresh))
+    body, text = render(selected, contacts, errors + contact_errors,
+                        sum(not j["previously_shared"] for j in selected), config.get("lookback_days", 14))
     (ROOT / "digest.html").write_text(body, encoding="utf-8")
     (ROOT / "digest.txt").write_text(text, encoding="utf-8")
     if args.send:

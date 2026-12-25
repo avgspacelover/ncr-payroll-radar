@@ -1,6 +1,8 @@
 {
   "timezone": "Asia/Kolkata",
   "max_jobs": 30,
+  "lookback_days": 14,
+  "include_undated": true,
   "max_per_company": 8,
   "remotive": true,
   "rss_feeds": [
