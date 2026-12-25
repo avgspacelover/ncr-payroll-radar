@@ -4,7 +4,7 @@ Daily email digest for a payroll accounting professional with Australian payroll
 
 ## What it does
 
-- Checks configured Workday candidate sites, Greenhouse and Lever public job boards and the [Remotive public feed](https://github.com/remotive-com/remote-jobs-api). The Workday search interface can change or rate-limit requests.
+- Checks configured Workday and Oracle candidate sites, Greenhouse, Lever, [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api), and [SmartRecruiters](https://developers.smartrecruiters.com/docs/endpoints) public postings, plus the [Remotive public feed](https://github.com/remoteintech/remote-jobs-api). Career-site interfaces can change or rate-limit requests.
 - Reads public feeds from [Himalayas](https://himalayas.app/docs/remote-jobs-rss), [We Work Remotely](https://weworkremotely.com/remote-job-rss-feed), and [Startup Jobs](https://startup.jobs/api). These feeds cover recent listings and do not require a key.
 - Searches indexed pages from [Parallel](https://www.useparallel.com/), [StartupJobs.com](https://www.startupjobs.com/), and [Wellfound](https://wellfound.com/) through Brave. These results can be incomplete. Startup Jobs at startup.jobs and StartupJobs.com are separate services. No direct public job-search feed was verified for Parallel or StartupJobs.com.
 - Optionally searches the web using the Brave Search API for additional vacancies and public LinkedIn profiles.
@@ -13,7 +13,8 @@ Daily email digest for a payroll accounting professional with Australian payroll
 - Scores Australian payroll, Ramco, accounting, APAC and GCC experience, with a small bonus for leadership titles.
 - Discovers active YC-backed companies in the India directory with locations in Noida, Gurgaon/Gurugram or Delhi. It rotates a shortlist, checks their public YC job pages and includes matching payroll roles in the normal window. A separate outreach section lists funded companies and links to their YC profiles and job pages. Funding and location do not establish that a company is hiring for payroll.
 - Tune `yc_directory_pages`, `yc_scan_limit` and `startup_targets_in_email` in `config.json`. Add manually verified companies to `startup_watchlist`. The YC directory covers only part of the venture-funded market, and public page formats may change.
-- Emails up to 30 openings from a rolling 14-day posting window. Roles not yet shared are prioritized, and previously shared roles can appear again with a label. Listings without a usable posting date are marked and included by default. Set `include_undated` to `false` for a strict date filter or adjust `lookback_days` to change the window.
+- Emails up to 75 openings from a rolling 14-day posting window. Roles not yet shared are prioritized, and previously shared roles can appear again with a label. Listings without a usable posting date are marked and included by default. Set `include_undated` to `false` for a strict date filter or adjust `lookback_days` to change the window.
+- The coverage section lists checked and unavailable employer boards. Coverage is limited to configured boards, the rotating YC directory sample, public feeds and any enabled web searches. No source guarantees every enterprise or funded startup vacancy.
 - Search results and contact roles can be stale. Without a search API key, coverage comes from the configured employer boards and public feeds. The starter contact list is manually curated and should be checked periodically.
 - Keeps delivered URLs in an Actions cache to label previously shared roles. Cache eviction can reset this history.
 

@@ -19,6 +19,8 @@ from startup_watch import company_jobs, discover_startups
 ROOT = Path(__file__).resolve().parent
 NCR = re.compile(r"\b(gurgaon|gurugram|noida|delhi|faridabad|ghaziabad|ncr)\b", re.I)
 PAY = re.compile(r"payroll|pay roll", re.I)
+ADJACENT = re.compile(r"people operations|people ops|p&c operations|hr operations|human resources operations|"
+                      r"compensation (?:and|&) benefits|total rewards|finance operations|payday", re.I)
 LEVEL = re.compile(r"manager|lead|head|director|principal|senior manager|vice president|vp\b", re.I)
 REMOTE = re.compile(r"\b(remote|work from home|work from anywhere|distributed)\b", re.I)
 INDIA = re.compile(r"\b(india|indian)\b", re.I)
@@ -92,30 +94,98 @@ def fetch(url, headers=None):
 
 
 def board_jobs(board):
-    token = urllib.parse.quote(board["token"], safe="")
+    token = urllib.parse.quote(board.get("token", ""), safe="")
     provider = board["provider"]
     if provider == "workday":
         yield from workday_jobs(board)
     elif provider == "greenhouse":
         data = fetch(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true")
         for j in data["jobs"]:
-            yield dict(title=j["title"], location=j.get("location", {}).get("name", ""),
-                       url=j["absolute_url"], description=plain(j.get("content")), company=board["company"],
+            description = plain(j.get("content"))
+            location = j.get("location", {}).get("name", "")
+            if re.search(r"\b(?:this (?:role|position) is (?:fully )?remote|remote (?:role|position)|fully remote role)\b", description, re.I):
+                location += " · Remote"
+            yield dict(title=j["title"], location=location,
+                       url=j["absolute_url"], description=description, company=board["company"],
                        posted_at=j.get("first_published") or j.get("created_at"))
     elif provider == "lever":
         data = fetch(f"https://api.lever.co/v0/postings/{token}?mode=json")
         for j in data:
-            yield dict(title=j["text"], location=j.get("categories", {}).get("location", ""),
+            location = j.get("categories", {}).get("location", "")
+            if j.get("workplaceType") == "remote":
+                location += " · Remote"
+            yield dict(title=j["text"], location=location,
                        url=j["hostedUrl"], description=plain(j.get("descriptionPlain") or j.get("description")),
                        company=board["company"], posted_at=j.get("createdAt"))
+    elif provider == "ashby":
+        data = fetch(f"https://api.ashbyhq.com/posting-api/job-board/{token}")
+        for j in data.get("jobs", []):
+            if not j.get("isListed", True):
+                continue
+            locations = [j.get("location", "")] + [s.get("location", "") for s in j.get("secondaryLocations", [])]
+            if j.get("workplaceType") == "Remote":
+                locations.append("Remote")
+            yield dict(title=j["title"], location=" · ".join(filter(None, locations)),
+                       url=j["jobUrl"], description=plain(j.get("descriptionPlain")),
+                       company=board["company"], posted_at=j.get("publishedAt"))
+    elif provider == "smartrecruiters":
+        yield from smartrecruiters_jobs(board)
+    elif provider == "oracle":
+        yield from oracle_jobs(board)
     else:
         raise ValueError("Unknown board provider")
+
+
+def smartrecruiters_jobs(board):
+    token = urllib.parse.quote(board["token"], safe="")
+    base = f"https://api.smartrecruiters.com/v1/companies/{token}/postings"
+    for offset in range(0, 500, 100):
+        data = fetch(base + "?" + urllib.parse.urlencode({"q": "payroll", "limit": 100, "offset": offset}))
+        postings = data.get("content", [])
+        if not postings:
+            break
+        for p in postings:
+            loc = p.get("location") or {}
+            location = loc.get("fullLocation") or ", ".join(filter(None, [loc.get("city"), loc.get("country")]))
+            if loc.get("remote"):
+                location += " · Remote"
+            job = dict(title=p["name"], location=location, company=board["company"],
+                       url=f'https://jobs.smartrecruiters.com/{token}/{p["id"]}',
+                       posted_at=p.get("releasedDate"), description="")
+            if not eligible_location(job) or not (PAY.search(job["title"]) or ADJACENT.search(job["title"])):
+                continue
+            try:
+                detail = fetch(base + "/" + urllib.parse.quote(str(p["id"]), safe=""))
+                sections = (detail.get("jobAd") or {}).get("sections") or {}
+                job["description"] = plain(" ".join(str(s.get("text") or "") for s in sections.values()))
+                job["url"] = detail.get("postingUrl") or job["url"]
+            except Exception:
+                pass  # Keep the public listing if detail is temporarily unavailable.
+            yield job
+        if offset + len(postings) >= data.get("totalFound", 0):
+            break
+
+
+def oracle_jobs(board):
+    host, site = board["host"], board["site"]
+    base = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+    query = urllib.parse.urlencode({"finder": f"findReqs;siteNumber={site},keyword=payroll",
+                                    "onlyData": "true", "expand": "all"})
+    data = fetch(base + "?" + query)
+    for group in data.get("items", []):
+        for p in group.get("requisitionList", []):
+            yield dict(title=p["Title"], location=(p.get("PrimaryLocation") or "") +
+                       (" · Remote" if p.get("WorkplaceType") == "Remote" else ""),
+                       url=f'https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{p["Id"]}',
+                       description=plain(p.get("ShortDescriptionStr")), company=board["company"],
+                       posted_at=p.get("PostedDate"))
 
 
 def workday_jobs(board):
     # Public candidate career-site search, using the same search terms as a visitor.
     host, tenant, site = board["host"], board["tenant"], board["site"]
     endpoint = f"https://{host}/wday/cxs/{tenant}/{site}"
+    detail_count = 0
     for offset in range(0, 200, 20):
         payload = json.dumps({"appliedFacets": {}, "limit": 20, "offset": offset,
                               "searchText": "payroll"}).encode()
@@ -138,9 +208,18 @@ def workday_jobs(board):
             path = posting.get("externalPath", "")
             if not path.startswith("/job/"):
                 continue
-            yield dict(title=posting["title"], location=posting.get("locationsText", ""),
+            job = dict(title=posting["title"], location=posting.get("locationsText", ""),
                        url=f"https://{host}/en-US/{site}{path}",
                        description="", company=board["company"], posted_at=posting.get("postedOn"))
+            if (not PAY.search(job["title"]) and ADJACENT.search(job["title"])
+                    and eligible_location(job) and detail_count < 20):
+                detail_count += 1
+                try:
+                    detail = fetch(endpoint + path).get("jobPostingInfo", {})
+                    job["description"] = plain(detail.get("jobDescription"))
+                except Exception:
+                    pass
+            yield job
         if offset + len(postings) >= data.get("total", 0):
             break
 
@@ -212,7 +291,7 @@ def eligible_location(job):
 
 def score(job):
     title = job["title"]
-    if not PAY.search(title):
+    if not PAY.search(title) and not (ADJACENT.search(title) and PAY.search(job.get("description", ""))):
         return 0
     if re.search(r"\b(QA engineer|software engineer|software developer|sales executive|sales manager|recruiter)\b", title, re.I):
         return 0
@@ -227,6 +306,7 @@ def score(job):
 
 def collect(config):
     jobs, errors = [], []
+    board_status = []
     for company in config.get("startup_watchlist", []):
         try:
             jobs.extend(company_jobs(company))
@@ -245,8 +325,10 @@ def collect(config):
     for board in config.get("boards", []):
         try:
             jobs.extend(board_jobs(board))
+            board_status.append((board["company"], True))
         except Exception as exc:
             errors.append(f'{board["company"]}: {type(exc).__name__}')
+            board_status.append((board["company"], False))
     if os.getenv("BRAVE_SEARCH_API_KEY"):
         for query in config.get("search_queries", []):
             try:
@@ -279,7 +361,7 @@ def collect(config):
         if (job["score"] and in_lookback(job, config.get("lookback_days", 14))
                 and job.get("url", "").startswith("https://")):
             unique.setdefault(canonical_url(job["url"]), job)
-    return sorted(unique.values(), key=lambda j: -j["score"]), errors
+    return sorted(unique.values(), key=lambda j: -j["score"]), errors, board_status
 
 
 def contacts_for(config, jobs):
@@ -306,7 +388,7 @@ def contacts_for(config, jobs):
     return list(unique.values())[:8], errors
 
 
-def render(jobs, contacts, errors, new_count, lookback_days=14, startups=None):
+def render(jobs, contacts, errors, new_count, lookback_days=14, startups=None, board_status=None):
     esc = lambda s: html.escape(str(s), quote=True)
     date = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y")
     parts = [f"<h1>NCR Payroll Radar · {date}</h1>",
@@ -372,6 +454,15 @@ def render(jobs, contacts, errors, new_count, lookback_days=14, startups=None):
     if errors:
         parts.append("<p>Some sources could not be checked: " + esc(", ".join(errors)) + "</p>")
         lines.append("Source errors: " + ", ".join(errors))
+    if board_status:
+        checked = [name for name, ok in board_status if ok]
+        failed = [name for name, ok in board_status if not ok]
+        summary = f"Employer boards checked: {len(checked)}/{len(board_status)}."
+        parts.append("<h2>Coverage</h2><p>" + esc(summary) + " " + esc(", ".join(checked)) + "</p>")
+        lines.append(summary + " " + ", ".join(checked))
+        if failed:
+            parts.append("<p>Unavailable: " + esc(", ".join(failed)) + "</p>")
+            lines.append("Unavailable: " + ", ".join(failed))
     return "<html><body>" + "".join(parts) + "</body></html>", "\n\n".join(lines)
 
 
@@ -405,7 +496,7 @@ def main():
         config["startup_watchlist"] = curated + discovered
     state_file = ROOT / "state.json"
     seen = {canonical_url(u) for u in json.loads(state_file.read_text(encoding="utf-8"))} if state_file.exists() else set()
-    jobs, errors = collect(config)
+    jobs, errors, board_status = collect(config)
     for job in jobs:
         job["previously_shared"] = canonical_url(job["url"]) in seen
     # Keep the rolling window useful even when no new roles arrive overnight.
@@ -422,7 +513,7 @@ def main():
     contacts, contact_errors = contacts_for(config, selected)
     body, text = render(selected, contacts, errors + contact_errors + discovery_errors,
                         sum(not j["previously_shared"] for j in selected), config.get("lookback_days", 14),
-                        config.get("startup_watchlist", [])[:config.get("startup_targets_in_email", 10)])
+                        config.get("startup_watchlist", [])[:config.get("startup_targets_in_email", 10)], board_status)
     (ROOT / "digest.html").write_text(body, encoding="utf-8")
     (ROOT / "digest.txt").write_text(text, encoding="utf-8")
     if args.send:

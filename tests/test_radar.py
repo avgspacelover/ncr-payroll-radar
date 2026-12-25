@@ -2,11 +2,34 @@ import unittest
 from datetime import date
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
-from radar import score, render, canonical_url, rss_jobs, posting_date, in_lookback
+from radar import score, render, canonical_url, rss_jobs, posting_date, in_lookback, board_jobs
 from startup_watch import parse_company_page, discover_startups
 
 
 class RadarTests(unittest.TestCase):
+    def test_oracle_public_requisition(self):
+        response = {"items": [{"requisitionList": [
+            {"Id": "123", "Title": "Payroll Analyst", "PrimaryLocation": "Gurgaon, India",
+             "PostedDate": "2026-12-23", "ShortDescriptionStr": "Payroll accounting"}
+        ]}]}
+        with patch("radar.fetch", return_value=response):
+            job = next(board_jobs({"provider": "oracle", "host": "example.oraclecloud.com",
+                                   "site": "CX_1", "company": "Example"}))
+        self.assertIn("/job/123", job["url"])
+        self.assertGreater(score(job), 0)
+
+    def test_ashby_listed_only(self):
+        response = {"jobs": [
+            {"title": "Payroll Analyst", "location": "India", "workplaceType": "Remote",
+             "jobUrl": "https://example.com/jobs/1", "isListed": True},
+            {"title": "Payroll Lead", "location": "Noida", "jobUrl": "https://example.com/jobs/2",
+             "isListed": False},
+        ]}
+        with patch("radar.fetch", return_value=response):
+            jobs = list(board_jobs({"provider": "ashby", "token": "example", "company": "Example"}))
+        self.assertEqual(len(jobs), 1)
+        self.assertGreater(score(jobs[0]), 0)
+
     def test_yc_company_page(self):
         page = '<div data-page="{&quot;props&quot;:{&quot;jobPostings&quot;:[{&quot;title&quot;:&quot;Payroll Analyst&quot;}]}}"></div>'
         self.assertEqual(parse_company_page(page)[0]["title"], "Payroll Analyst")
@@ -43,6 +66,10 @@ class RadarTests(unittest.TestCase):
     def test_specialization_increases_score(self):
         base = {"title": "Payroll Lead", "location": "Gurugram"}
         self.assertGreater(score({**base, "description": "Australian payroll accounting Ramco"}), score(base))
+        self.assertGreater(score({"title": "Manager – P&C Operations", "location": "Gurugram",
+                                  "description": "Own the monthly payroll cycle"}), 0)
+        self.assertEqual(score({"title": "People Operations Manager", "location": "Noida",
+                                "description": "Manage recruiting"}), 0)
 
     def test_remote_eligibility(self):
         for location in ("Remote India", "Worldwide Remote", "Work from anywhere", "Noida onsite"):
