@@ -1,0 +1,299 @@
+import argparse
+import html
+import json
+import os
+import re
+import smtplib
+import sys
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+NCR = re.compile(r"\b(gurgaon|gurugram|noida|delhi|faridabad|ghaziabad|ncr)\b", re.I)
+PAY = re.compile(r"payroll|pay roll", re.I)
+LEVEL = re.compile(r"manager|lead|head|director|principal|senior manager|vice president|vp\b", re.I)
+REMOTE = re.compile(r"\b(remote|work from home|work from anywhere|distributed)\b", re.I)
+INDIA = re.compile(r"\b(india|indian)\b", re.I)
+WORLD = re.compile(r"\b(worldwide|anywhere|work from anywhere|global remote|remote global)\b", re.I)
+RESTRICTED = re.compile(r"\b(us only|usa only|united states only|uk only|canada only|europe only|"
+                        r"remote in (?:the )?(?:us|usa|uk|canada|europe)|us.remote|uk.remote|"
+                        r"(?:except|excluding|outside) india|india excluded)\b", re.I)
+JOB_URL = re.compile(r"/(jobs?|careers|positions|jobposting)/.+|/job-listings-|/job/|/viewjob", re.I)
+SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
+SOURCE_LINKS = {
+    "Himalayas": "https://himalayas.app",
+    "We Work Remotely": "https://weworkremotely.com",
+    "Startup Jobs": "https://startup.jobs",
+}
+
+
+def plain(value):
+    return html.unescape(re.sub(r"<[^>]+>", " ", str(value or "")))
+
+
+def canonical_url(url):
+    parsed = urllib.parse.urlsplit(url)
+    params = [(k, v) for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+              if not k.lower().startswith("utm_") and k.lower() not in {"trk", "trackingid", "refid"}]
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path,
+                                    urllib.parse.urlencode(params), ""))
+
+
+def fetch(url, headers=None):
+    req = urllib.request.Request(url, headers={"User-Agent": "NCRPayrollRadar/1.0", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=25) as response:
+        return json.load(response)
+
+
+def board_jobs(board):
+    token = urllib.parse.quote(board["token"], safe="")
+    provider = board["provider"]
+    if provider == "greenhouse":
+        data = fetch(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true")
+        for j in data["jobs"]:
+            yield dict(title=j["title"], location=j.get("location", {}).get("name", ""),
+                       url=j["absolute_url"], description=plain(j.get("content")), company=board["company"])
+    elif provider == "lever":
+        data = fetch(f"https://api.lever.co/v0/postings/{token}?mode=json")
+        for j in data:
+            yield dict(title=j["text"], location=j.get("categories", {}).get("location", ""),
+                       url=j["hostedUrl"], description=plain(j.get("descriptionPlain") or j.get("description")),
+                       company=board["company"])
+    else:
+        raise ValueError("Unknown board provider")
+
+
+def remotive_jobs():
+    data = fetch("https://remotive.com/api/remote-jobs?search=payroll")
+    for j in data.get("jobs", []):
+        yield dict(title=j["title"], location="Remote · " + j.get("candidate_required_location", ""),
+                   url=j["url"], description=plain(j.get("description")),
+                   company=j["company_name"], source="Remotive")
+
+
+def rss_items(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "PayrollRadar/1.0"})
+    with urllib.request.urlopen(req, timeout=25) as response:
+        root = ET.parse(response).getroot()
+    return root.findall(".//item")
+
+
+def rss_jobs(feed):
+    for item in rss_items(feed["url"]):
+        def value(tag):
+            return item.findtext(tag, default="")
+
+        def field(name):
+            return [e.text for e in item.findall("{*}" + name) if e.text]
+
+        title = plain(value("title"))
+        description = plain(value("description"))
+        url = value("link")
+        company = feed["source"]
+        if feed["source"] == "Himalayas":
+            company = next(iter(field("companyName")), company)
+            location = "Remote " + ", ".join(field("locationRestriction"))
+            expiry = next(iter(field("expiryDate")), "")
+            if expiry and expiry[:10] < datetime.now(timezone.utc).date().isoformat():
+                continue
+        else:
+            # Use a region field where available. Remote alone is insufficient.
+            region = next(iter(field("region") or field("location")), "")
+            if not region:
+                match = re.search(r"(?:Region|Location):\s*([^\n|]+)", description, re.I)
+                region = match.group(1)[:100] if match else ""
+            if not region and "workplace=remote" in feed["url"]:
+                match = re.search(r"\b(India|Worldwide|Anywhere in the World)\b", description, re.I)
+                region = match.group(1) if match else ""
+            location = "Remote " + region if region else ""
+        yield dict(title=title, description=description, url=url, location=location,
+                   company=company, source=feed["source"])
+
+
+def search(query, offset=0):
+    key = os.getenv("BRAVE_SEARCH_API_KEY")
+    if not key:
+        return []
+    params = urllib.parse.urlencode({"q": query, "count": 20, "offset": offset, "country": "IN"})
+    data = fetch(SEARCH_URL + "?" + params, {"X-Subscription-Token": key, "Accept": "application/json"})
+    return data.get("web", {}).get("results", [])
+
+
+def eligible_location(job):
+    location = job.get("location_evidence", job.get("location", "")) + " " + job.get("title", "")
+    if NCR.search(location):
+        return True
+    if RESTRICTED.search(location):
+        return False
+    return bool(REMOTE.search(location) and (INDIA.search(location) or WORLD.search(location)))
+
+
+def score(job):
+    title = job["title"]
+    if not PAY.search(title):
+        return 0
+    if not eligible_location(job):
+        return 0
+    content = (title + " " + job.get("description", "")).lower()
+    return 45 + (5 if LEVEL.search(title) else 0) + sum(weight for pattern, weight in [
+        (r"australi|australian", 15), (r"ramco", 12), (r"accounting|reconciliation", 10),
+        (r"apac|asia.pacific", 6), (r"global", 4), (r"gcc|shared services", 3)
+    ] if re.search(pattern, content))
+
+
+def collect(config):
+    jobs, errors = [], []
+    for feed in config.get("rss_feeds", []):
+        try:
+            jobs.extend(rss_jobs(feed))
+        except Exception as exc:
+            errors.append(feed["source"] + ": " + type(exc).__name__)
+    if config.get("remotive", True):
+        try:
+            jobs.extend(remotive_jobs())
+        except Exception as exc:
+            errors.append("Remotive: " + type(exc).__name__)
+    for board in config.get("boards", []):
+        try:
+            jobs.extend(board_jobs(board))
+        except Exception as exc:
+            errors.append(f'{board["company"]}: {type(exc).__name__}')
+    if os.getenv("BRAVE_SEARCH_API_KEY"):
+        for query in config.get("search_queries", []):
+            try:
+                for page in range(min(config.get("search_pages", 2), 10)):
+                    for result in search(query, page):
+                        url = result.get("url", "")
+                        title = plain(result.get("title"))
+                        desc = plain(result.get("description"))
+                        evidence = title + " " + desc
+                        if JOB_URL.search(urllib.parse.urlparse(url).path):
+                            # Preserve explicit location phrases for remote eligibility.
+                            loc = ", ".join(dict.fromkeys(m.group(0) for pattern in (NCR, REMOTE, INDIA, WORLD)
+                                                         for m in pattern.finditer(evidence)))
+                            host = urllib.parse.urlparse(url).hostname or ""
+                            source = "HiringCafe (indexed search)" if host in {"hiringcafe.com", "www.hiringcafe.com", "hiring.cafe"} else ""
+                            if host.endswith("useparallel.com"):
+                                source = "Parallel (indexed search)"
+                            elif host.endswith("startupjobs.com"):
+                                source = "StartupJobs.com (indexed search)"
+                            jobs.append(dict(title=title, location=loc, location_evidence=evidence,
+                                             url=url, description=desc, company=host, source=source))
+            except Exception as exc:
+                errors.append("Job search: " + type(exc).__name__)
+    unique = {}
+    for job in jobs:
+        job["score"] = score(job)
+        if job["score"] and job.get("url", "").startswith("https://"):
+            unique.setdefault(canonical_url(job["url"]), job)
+    return sorted(unique.values(), key=lambda j: -j["score"]), errors
+
+
+def contacts_for(config, jobs):
+    contacts = list(config.get("contacts", []))
+    errors = []
+    if os.getenv("BRAVE_SEARCH_API_KEY"):
+        companies = list(dict.fromkeys([j["company"] for j in jobs] + config.get("target_employers", [])))[:4]
+        for company in companies:
+            try:
+                for r in search(f'{company} payroll manager talent acquisition India site:linkedin.com/in'):
+                    url = r.get("url", "")
+                    if re.match(r"https://(www\.)?linkedin\.com/in/[^/?]+", url):
+                        contacts.append({"name": plain(r.get("title")).split(" | ")[0],
+                                         "url": url, "context": plain(r.get("description"))[:200]})
+            except Exception as exc:
+                errors.append("Contact search: " + type(exc).__name__)
+    unique = {}
+    for c in contacts:
+        if c.get("name") and c.get("url", "").startswith("https://"):
+            unique.setdefault(c["url"].split("?")[0], c)
+    return list(unique.values())[:8], errors
+
+
+def render(jobs, contacts, errors, new_count):
+    esc = lambda s: html.escape(str(s), quote=True)
+    date = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y")
+    parts = [f"<h1>NCR Payroll Radar · {date}</h1>",
+             f"<p>{new_count} unseen matching openings found.</p>"
+             "<p>Confirm location eligibility and vacancy status on the employer page.</p><h2>Openings</h2>"]
+    lines = [f"NCR Payroll Radar · {date}", f"{new_count} unseen matching openings found.",
+             "Confirm location eligibility and vacancy status on the employer page.", "OPENINGS"]
+    if not jobs:
+        parts.append("<p>No new matching openings today.</p>")
+        lines.append("No new matching openings today.")
+    for j in jobs:
+        source = " · " + j["source"] if j.get("source") else ""
+        source_link = (f' <a href="{esc(SOURCE_LINKS[j["source"]])}">Source</a>'
+                       if j.get("source") in SOURCE_LINKS else "")
+        parts.append(f'<p><b><a href="{esc(j["url"])}">{esc(j["title"])}</a></b><br>'
+                     f'{esc(j["company"])} · {esc(j["location"])}{esc(source)}{source_link} · Match {j["score"]}/100</p>')
+        lines.append(f'{j["title"]} | {j["company"]} | {j["location"]}{source} | {j["score"]}/100\n{j["url"]}')
+    parts.append("<h2>People to reach out to</h2><p>Public profiles. Check current relevance before contacting.</p>")
+    lines.append("PEOPLE TO REACH OUT TO (verify relevance)")
+    for c in contacts:
+        parts.append(f'<p><a href="{esc(c["url"])}">{esc(c["name"])}</a><br>{esc(c.get("context", ""))}</p>')
+        lines.append(f'{c["name"]} — {c.get("context", "")}\n{c["url"]}')
+    if contacts:
+        draft = ("Hi, I have experience managing Australian payroll accounting in an in-house GCC "
+                 "and supporting payroll clients at Ramco. I’m exploring payroll roles based in NCR "
+                 "or open to remote work from India and would welcome a conversation about relevant openings.")
+        parts.append("<h2>Outreach draft</h2><p>" + esc(draft) + "</p>")
+        lines.append("OUTREACH DRAFT\n" + draft)
+    if not contacts:
+        parts.append("<p>No configured or discovered profiles. Use the searches below.</p>")
+    for label, q in [("Payroll leaders in NCR", "payroll head manager Gurgaon Noida LinkedIn"),
+                     ("GCC recruiters in NCR", "GCC talent acquisition recruiter Gurgaon Noida LinkedIn")]:
+        url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": q})
+        parts.append(f'<p><a href="{esc(url)}">{label}</a></p>')
+        lines.append(label + ": " + url)
+    if errors:
+        parts.append("<p>Some sources could not be checked: " + esc(", ".join(errors)) + "</p>")
+        lines.append("Source errors: " + ", ".join(errors))
+    return "<html><body>" + "".join(parts) + "</body></html>", "\n\n".join(lines)
+
+
+def send_mail(body, text):
+    names = ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM", "MAIL_TO"]
+    if any(not os.getenv(n) for n in names):
+        raise SystemExit("Missing SMTP or mail environment variables; see README.")
+    msg = EmailMessage()
+    msg["Subject"] = "Daily NCR Payroll Radar"
+    msg["From"] = os.environ["MAIL_FROM"]
+    msg["To"] = os.environ["MAIL_TO"]
+    msg.set_content(text)
+    msg.add_alternative(body, subtype="html")
+    with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT") or "587"), timeout=30) as smtp:
+        smtp.starttls()
+        smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+        smtp.send_message(msg)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--send", action="store_true", help="Send email and record delivered jobs")
+    args = parser.parse_args()
+    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    state_file = ROOT / "state.json"
+    seen = {canonical_url(u) for u in json.loads(state_file.read_text(encoding="utf-8"))} if state_file.exists() else set()
+    jobs, errors = collect(config)
+    fresh = [j for j in jobs if canonical_url(j["url"]) not in seen]
+    selected = fresh[:config.get("max_jobs", 10)]
+    contacts, contact_errors = contacts_for(config, selected)
+    body, text = render(selected, contacts, errors + contact_errors, len(fresh))
+    (ROOT / "digest.html").write_text(body, encoding="utf-8")
+    (ROOT / "digest.txt").write_text(text, encoding="utf-8")
+    if args.send:
+        send_mail(body, text)
+        seen.update(canonical_url(j["url"]) for j in selected)
+        state_file.write_text(json.dumps(sorted(seen)), encoding="utf-8")
+    print(f"Selected {len(selected)} jobs; {len(contacts)} contacts; {len(errors + contact_errors)} source errors.")
+    if errors and not jobs and len(errors) >= len(config.get("boards", [])):
+        print("No matching jobs returned; inspect source availability.", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

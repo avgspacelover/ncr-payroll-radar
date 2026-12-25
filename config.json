@@ -1,0 +1,50 @@
+{
+  "timezone": "Asia/Kolkata",
+  "max_jobs": 30,
+  "remotive": true,
+  "rss_feeds": [
+    {"source": "Himalayas", "url": "https://himalayas.app/jobs/rss"},
+    {"source": "We Work Remotely", "url": "https://weworkremotely.com/categories/remote-management-and-finance-jobs.rss"},
+    {"source": "Startup Jobs", "url": "https://startup.jobs/feeds/jobs?workplace=remote"},
+    {"source": "Startup Jobs", "url": "https://startup.jobs/feeds/jobs?role=finance"}
+  ],
+  "search_pages": 2,
+  "search_queries": [
+    "site:useparallel.com payroll India remote Noida Gurgaon Delhi",
+    "site:startupjobs.com payroll remote India",
+    "site:wellfound.com/jobs payroll remote India",
+    "site:startup.jobs payroll remote India worldwide",
+    "payroll jobs Noida Uttar Pradesh analyst accountant manager",
+    "payroll jobs Gurgaon Gurugram Haryana analyst accountant manager",
+    "payroll jobs Delhi New Delhi analyst accountant manager",
+    "site:hiringcafe.com/job/ payroll Noida",
+    "site:hiringcafe.com/job/ payroll Gurgaon Gurugram",
+    "site:hiringcafe.com/job/ payroll Delhi New Delhi",
+    "site:hiringcafe.com/job/ payroll remote India worldwide",
+    "site:hiringcafe.com/job/ payroll Gurgaon Gurugram Noida Delhi",
+    "site:hiringcafe.com/job/ Australian payroll Ramco remote India",
+    "site:hiringcafe.com/job/ payroll accountant analyst specialist remote",
+    "payroll manager payroll analyst jobs Gurgaon Gurugram Noida Delhi",
+    "payroll accountant payroll specialist jobs Delhi NCR",
+    "Australian payroll jobs Gurgaon Noida India",
+    "Ramco payroll consultant jobs India remote",
+    "global payroll specialist remote India jobs",
+    "APAC payroll analyst remote India careers",
+    "payroll accounting remote India jobs",
+    "payroll operations lead remote worldwide jobs",
+    "payroll specialist worldwide remote work from anywhere careers",
+    "Australian payroll remote India jobs",
+    "site:linkedin.com/jobs payroll remote India",
+    "site:linkedin.com/jobs payroll Gurgaon Noida",
+    "site:naukri.com payroll Delhi NCR remote India",
+    "site:indeed.com payroll remote India jobs",
+    "site:boards.greenhouse.io payroll remote India",
+    "site:jobs.lever.co payroll remote India",
+    "payroll SME executive shared services jobs Gurgaon Noida"
+  ],
+  "target_employers": ["Genpact", "Accenture", "ADP", "Alight", "American Express", "Mercer"],
+  "boards": [
+    {"provider": "greenhouse", "token": "remotecom", "company": "Remote"}
+  ],
+  "contacts": []
+}
