@@ -4,14 +4,14 @@ Daily email digest for a payroll accounting manager with Australian payroll, Ram
 
 ## What it does
 
-- Checks configured Greenhouse and Lever public job boards and the [Remotive public feed](https://github.com/remotive-com/remote-jobs-api).
+- Checks configured Workday candidate sites, Greenhouse and Lever public job boards and the [Remotive public feed](https://github.com/remotive-com/remote-jobs-api). The Workday search interface can change or rate-limit requests.
 - Reads public feeds from [Himalayas](https://himalayas.app/docs/remote-jobs-rss), [We Work Remotely](https://weworkremotely.com/remote-job-rss-feed), and [Startup Jobs](https://startup.jobs/api). These feeds cover recent listings and do not require a key.
 - Searches indexed pages from [Parallel](https://www.useparallel.com/), [StartupJobs.com](https://www.startupjobs.com/), and [Wellfound](https://wellfound.com/) through Brave. These results can be incomplete. Startup Jobs at startup.jobs and StartupJobs.com are separate services. No direct public job-search feed was verified for Parallel or StartupJobs.com.
 - Optionally searches the web using the Brave Search API for additional vacancies and public LinkedIn profiles.
 - Includes indexed HiringCafe job pages through Brave Search. This is partial coverage and requires the Brave key. HiringCafe's [official connector documentation](https://hiringcafe.com/documentation/hiringcafe-chatgpt-app) describes conversational use and does not support heavy automated use. The workflow does not automate that connector.
 - Includes payroll individual contributors and leaders based in NCR, including onsite and hybrid, or remote roles explicitly open to India or worldwide. Noida, Gurgaon/Gurugram and Delhi/New Delhi each have dedicated search queries, including HiringCafe searches. Generic remote listings and clearly restricted regions are excluded. Worldwide eligibility should still be confirmed with the employer.
 - Scores Australian payroll, Ramco, accounting, APAC and GCC experience, with a small bonus for leadership titles.
-- Emails up to 30 unseen openings with links and public contacts. Search results are leads to verify, and can be stale. Without a search API key, coverage is limited to the configured boards and Remotive, and contacts come from your configured list and search links.
+- Emails up to 30 unseen openings with links and public contacts. Search results and contact roles can be stale. Without a search API key, coverage comes from the configured employer boards and public feeds. The starter contact list is manually curated and should be checked periodically.
 - Keeps delivered URLs in an Actions cache. Cache eviction can cause repeats. Search coverage depends on indexed pages and configured boards.
 
 ## GitHub setup

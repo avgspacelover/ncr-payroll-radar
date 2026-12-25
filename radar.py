@@ -5,6 +5,8 @@ import os
 import re
 import smtplib
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -52,7 +54,9 @@ def fetch(url, headers=None):
 def board_jobs(board):
     token = urllib.parse.quote(board["token"], safe="")
     provider = board["provider"]
-    if provider == "greenhouse":
+    if provider == "workday":
+        yield from workday_jobs(board)
+    elif provider == "greenhouse":
         data = fetch(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true")
         for j in data["jobs"]:
             yield dict(title=j["title"], location=j.get("location", {}).get("name", ""),
@@ -65,6 +69,39 @@ def board_jobs(board):
                        company=board["company"])
     else:
         raise ValueError("Unknown board provider")
+
+
+def workday_jobs(board):
+    # Public candidate career-site search, using the same search terms as a visitor.
+    host, tenant, site = board["host"], board["tenant"], board["site"]
+    endpoint = f"https://{host}/wday/cxs/{tenant}/{site}"
+    for offset in range(0, 200, 20):
+        payload = json.dumps({"appliedFacets": {}, "limit": 20, "offset": offset,
+                              "searchText": "payroll"}).encode()
+        req = urllib.request.Request(endpoint + "/jobs", data=payload,
+                                     headers={"Content-Type": "application/json",
+                                              "User-Agent": "PayrollRadar/1.0"})
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(req, timeout=30) as response:
+                    data = json.load(response)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code != 429 or attempt == 3:
+                    raise
+                time.sleep(min(15, 2 ** (attempt + 1)))
+        postings = data.get("jobPostings", [])
+        if not postings:
+            break
+        for posting in postings:
+            path = posting.get("externalPath", "")
+            if not path.startswith("/job/"):
+                continue
+            yield dict(title=posting["title"], location=posting.get("locationsText", ""),
+                       url=f"https://{host}/en-US/{site}{path}",
+                       description="", company=board["company"])
+        if offset + len(postings) >= data.get("total", 0):
+            break
 
 
 def remotive_jobs():
@@ -136,6 +173,8 @@ def score(job):
     title = job["title"]
     if not PAY.search(title):
         return 0
+    if re.search(r"\b(QA engineer|software engineer|software developer|sales executive|sales manager|recruiter)\b", title, re.I):
+        return 0
     if not eligible_location(job):
         return 0
     content = (title + " " + job.get("description", "")).lower()
@@ -194,7 +233,10 @@ def collect(config):
 
 
 def contacts_for(config, jobs):
-    contacts = list(config.get("contacts", []))
+    companies = " ".join(j["company"].lower() for j in jobs)
+    contacts = sorted(config.get("contacts", []),
+                      key=lambda c: -int(any(name in companies for name in
+                                             ("ameriprise", "yum") if name in c.get("context", "").lower())))
     errors = []
     if os.getenv("BRAVE_SEARCH_API_KEY"):
         companies = list(dict.fromkeys([j["company"] for j in jobs] + config.get("target_employers", [])))[:4]
@@ -222,6 +264,9 @@ def render(jobs, contacts, errors, new_count):
              "<p>Confirm location eligibility and vacancy status on the employer page.</p><h2>Openings</h2>"]
     lines = [f"NCR Payroll Radar · {date}", f"{new_count} unseen matching openings found.",
              "Confirm location eligibility and vacancy status on the employer page.", "OPENINGS"]
+    if not os.getenv("BRAVE_SEARCH_API_KEY"):
+        parts.append("<p>Web search is not configured. Coverage is limited to direct feeds and employer boards.</p>")
+        lines.append("Web search is not configured. Coverage is limited to direct feeds and employer boards.")
     if not jobs:
         parts.append("<p>No new matching openings today.</p>")
         lines.append("No new matching openings today.")
@@ -281,7 +326,15 @@ def main():
     seen = {canonical_url(u) for u in json.loads(state_file.read_text(encoding="utf-8"))} if state_file.exists() else set()
     jobs, errors = collect(config)
     fresh = [j for j in jobs if canonical_url(j["url"]) not in seen]
-    selected = fresh[:config.get("max_jobs", 10)]
+    selected, overflow, company_counts = [], [], {}
+    for job in fresh:
+        company = job["company"].lower()
+        if company_counts.get(company, 0) >= config.get("max_per_company", 8):
+            overflow.append(job)
+            continue
+        selected.append(job)
+        company_counts[company] = company_counts.get(company, 0) + 1
+    selected = (selected + overflow)[:config.get("max_jobs", 10)]
     contacts, contact_errors = contacts_for(config, selected)
     body, text = render(selected, contacts, errors + contact_errors, len(fresh))
     (ROOT / "digest.html").write_text(body, encoding="utf-8")

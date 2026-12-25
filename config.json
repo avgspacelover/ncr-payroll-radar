@@ -1,6 +1,7 @@
 {
   "timezone": "Asia/Kolkata",
   "max_jobs": 30,
+  "max_per_company": 8,
   "remotive": true,
   "rss_feeds": [
     {"source": "Himalayas", "url": "https://himalayas.app/jobs/rss"},
@@ -44,7 +45,17 @@
   ],
   "target_employers": ["Genpact", "Accenture", "ADP", "Alight", "American Express", "Mercer"],
   "boards": [
+    {"provider": "workday", "token": "ameriprise", "host": "ameriprise.wd5.myworkdayjobs.com", "tenant": "ameriprise", "site": "Ameriprise", "company": "Ameriprise"},
+    {"provider": "workday", "token": "jll", "host": "jll.wd1.myworkdayjobs.com", "tenant": "jll", "site": "jllcareers", "company": "JLL"},
+    {"provider": "workday", "token": "clarivate", "host": "clarivate.wd3.myworkdayjobs.com", "tenant": "clarivate", "site": "Clarivate_Careers", "company": "Clarivate"},
+    {"provider": "workday", "token": "genpact", "host": "genpact.wd108.myworkdayjobs.com", "tenant": "genpact", "site": "External_Careers", "company": "Genpact"},
+    {"provider": "lever", "token": "distro", "company": "Distro"},
+    {"provider": "greenhouse", "token": "globalizationpartners", "company": "G-P"},
     {"provider": "greenhouse", "token": "remotecom", "company": "Remote"}
   ],
-  "contacts": []
+  "contacts": [
+    {"name": "Nikhil Tewari", "url": "https://theorg.com/org/ameriprise-financial/person/nikhil-tewari", "context": "Listed as India talent acquisition leader at Ameriprise. Verify current role before reaching out."},
+    {"name": "Arnima Puri", "url": "https://in.linkedin.com/jobs/view/sr-analyst-human-resources-at-yum%21-india-global-services-private-limited-4459958305", "context": "Named as the Yum India Global Services job poster on this public listing. Use the listing to find her profile."},
+    {"name": "Harish Kukreja", "url": "https://gcc.et-edge.com/2024-new-delhi/team/harish-kukreja/", "context": "2024 GCC Summit bio identifies him as Ameriprise India HR leader. Check his current role."}
+  ]
 }

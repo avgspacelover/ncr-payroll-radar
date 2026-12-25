@@ -7,6 +7,7 @@ from radar import score, render, canonical_url, rss_jobs
 class RadarTests(unittest.TestCase):
     def test_requires_ncr_and_payroll(self):
         self.assertEqual(score({"title": "Payroll Manager", "location": "Mumbai"}), 0)
+        self.assertEqual(score({"title": "QA Engineer - Payroll", "location": "Noida"}), 0)
         self.assertGreater(score({"title": "Payroll Analyst", "location": "Noida"}), 0)
         self.assertEqual(score({"title": "Finance Analyst", "location": "Noida"}), 0)
 
