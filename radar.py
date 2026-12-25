@@ -14,6 +14,7 @@ from datetime import date, datetime, timezone, timedelta
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from startup_watch import company_jobs, discover_startups
 
 ROOT = Path(__file__).resolve().parent
 NCR = re.compile(r"\b(gurgaon|gurugram|noida|delhi|faridabad|ghaziabad|ncr)\b", re.I)
@@ -226,6 +227,11 @@ def score(job):
 
 def collect(config):
     jobs, errors = [], []
+    for company in config.get("startup_watchlist", []):
+        try:
+            jobs.extend(company_jobs(company))
+        except Exception as exc:
+            errors.append(company["name"] + " YC: " + type(exc).__name__)
     for feed in config.get("rss_feeds", []):
         try:
             jobs.extend(rss_jobs(feed))
@@ -300,7 +306,7 @@ def contacts_for(config, jobs):
     return list(unique.values())[:8], errors
 
 
-def render(jobs, contacts, errors, new_count, lookback_days=14):
+def render(jobs, contacts, errors, new_count, lookback_days=14, startups=None):
     esc = lambda s: html.escape(str(s), quote=True)
     date = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y")
     parts = [f"<h1>NCR Payroll Radar · {date}</h1>",
@@ -342,6 +348,20 @@ def render(jobs, contacts, errors, new_count, lookback_days=14):
                  "or open to remote work from India and would welcome a conversation about relevant openings.")
         parts.append("<h2>Outreach draft</h2><p>" + esc(draft) + "</p>")
         lines.append("OUTREACH DRAFT\n" + draft)
+    if startups:
+        parts.append("<h2>Funded startup outreach targets</h2>"
+                     "<p>YC-backed companies with an NCR connection. These are research targets, "
+                     "with no claim of an open payroll role unless listed above.</p>")
+        lines.append("FUNDED STARTUP OUTREACH TARGETS (payroll hiring unconfirmed)")
+        for c in startups:
+            jobs_url = "https://www.ycombinator.com/companies/" + c["slug"] + "/jobs"
+            founders = c.get("founders") or "See YC company profile"
+            parts.append(f'<p><b>{esc(c["name"])}</b> · {esc(c["city"])}<br>'
+                         f'{esc(c["focus"])}<br>Founders: {esc(founders)}<br>'
+                         f'<a href="{esc(c["proof"])}">YC funding profile</a> · '
+                         f'<a href="{esc(jobs_url)}">YC jobs</a></p>')
+            lines.append(f'{c["name"]} | {c["city"]} | {c["focus"]}\n'
+                         f'Founders: {founders}\nYC profile: {c["proof"]}\nJobs: {jobs_url}')
     if not contacts:
         parts.append("<p>No configured or discovered profiles. Use the searches below.</p>")
     for label, q in [("Payroll leaders in NCR", "payroll head manager Gurgaon Noida LinkedIn"),
@@ -376,6 +396,13 @@ def main():
     parser.add_argument("--send", action="store_true", help="Send email and record delivered jobs")
     args = parser.parse_args()
     config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    discovery_errors = []
+    curated = config.get("startup_watchlist", [])
+    if config.get("yc_discovery", True):
+        discovered, discovery_errors = discover_startups(
+            pages=config.get("yc_directory_pages", 6), limit=config.get("yc_scan_limit", 15),
+            exclude={c["slug"] for c in curated})
+        config["startup_watchlist"] = curated + discovered
     state_file = ROOT / "state.json"
     seen = {canonical_url(u) for u in json.loads(state_file.read_text(encoding="utf-8"))} if state_file.exists() else set()
     jobs, errors = collect(config)
@@ -393,15 +420,17 @@ def main():
         company_counts[company] = company_counts.get(company, 0) + 1
     selected = (selected + overflow)[:config.get("max_jobs", 10)]
     contacts, contact_errors = contacts_for(config, selected)
-    body, text = render(selected, contacts, errors + contact_errors,
-                        sum(not j["previously_shared"] for j in selected), config.get("lookback_days", 14))
+    body, text = render(selected, contacts, errors + contact_errors + discovery_errors,
+                        sum(not j["previously_shared"] for j in selected), config.get("lookback_days", 14),
+                        config.get("startup_watchlist", [])[:config.get("startup_targets_in_email", 10)])
     (ROOT / "digest.html").write_text(body, encoding="utf-8")
     (ROOT / "digest.txt").write_text(text, encoding="utf-8")
     if args.send:
         send_mail(body, text)
         seen.update(canonical_url(j["url"]) for j in selected)
         state_file.write_text(json.dumps(sorted(seen)), encoding="utf-8")
-    print(f"Selected {len(selected)} jobs; {len(contacts)} contacts; {len(errors + contact_errors)} source errors.")
+    print(f"Selected {len(selected)} jobs; {len(contacts)} contacts; "
+          f"{len(errors + contact_errors + discovery_errors)} source errors.")
     if errors and not jobs and len(errors) >= len(config.get("boards", [])):
         print("No matching jobs returned; inspect source availability.", file=sys.stderr)
 

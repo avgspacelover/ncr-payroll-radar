@@ -3,6 +3,17 @@
   "max_jobs": 30,
   "lookback_days": 14,
   "include_undated": true,
+  "yc_discovery": true,
+  "yc_directory_pages": 6,
+  "yc_scan_limit": 15,
+  "startup_targets_in_email": 10,
+  "startup_watchlist": [
+    {"name": "SalaryBox", "slug": "salarybox", "city": "Gurugram", "founders": "Nikhil Goel, Peeyush Goyal", "focus": "Payroll and attendance software", "proof": "https://www.ycombinator.com/companies/salarybox"},
+    {"name": "Advantage Club", "slug": "advantage-club", "city": "Gurugram", "founders": "Sourabh Deorah, Smiti Bhatt Deorah", "focus": "Employee benefits and HR technology", "proof": "https://www.ycombinator.com/companies/advantage-club"},
+    {"name": "Cityfurnish", "slug": "cityfurnish", "city": "Delhi / Gurugram", "founders": "Neerav Jain, Saurabh Gupta", "focus": "Rental operations with an NCR hiring presence", "proof": "https://www.ycombinator.com/companies/cityfurnish"},
+    {"name": "Kosh", "slug": "kosh", "city": "Gurugram", "founders": "Sahil Bansal, Aayush Goel", "focus": "Workforce-focused fintech", "proof": "https://www.ycombinator.com/companies/kosh"},
+    {"name": "RDash", "slug": "rdash", "city": "Gurugram", "founders": "Amit Bansal, Puneet Bansal", "focus": "Construction management software", "proof": "https://www.ycombinator.com/companies/rdash"}
+  ],
   "max_per_company": 8,
   "remotive": true,
   "rss_feeds": [

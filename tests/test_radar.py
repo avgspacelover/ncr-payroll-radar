@@ -3,9 +3,28 @@ from datetime import date
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
 from radar import score, render, canonical_url, rss_jobs, posting_date, in_lookback
+from startup_watch import parse_company_page, discover_startups
 
 
 class RadarTests(unittest.TestCase):
+    def test_yc_company_page(self):
+        page = '<div data-page="{&quot;props&quot;:{&quot;jobPostings&quot;:[{&quot;title&quot;:&quot;Payroll Analyst&quot;}]}}"></div>'
+        self.assertEqual(parse_company_page(page)[0]["title"], "Payroll Analyst")
+
+    def test_yc_discovery_filters_location_and_status(self):
+        companies = [
+            {"slug": "one", "name": "One", "location": "Noida, India", "batch_name": "w2024",
+             "ycdc_status": "Active", "one_liner": "Payroll software"},
+            {"slug": "two", "name": "Two", "location": "Mumbai, India", "batch_name": "w2024",
+             "ycdc_status": "Active"},
+            {"slug": "three", "name": "Three", "location": "Delhi, India", "batch_name": "w2024",
+             "ycdc_status": "Acquired"},
+        ]
+        with patch("startup_watch.directory_page", return_value=companies):
+            found, errors = discover_startups(pages=1, limit=10)
+        self.assertEqual([c["slug"] for c in found], ["one"])
+        self.assertEqual(errors, [])
+
     def test_lookback(self):
         today = date(2026, 12, 25)
         self.assertTrue(in_lookback({"posted_at": "Posted 12 Days Ago"}, 14, today))
